@@ -5,12 +5,12 @@ const WebSocket = require('ws');
 const pkg = require('tiktok-live-connector');
 const ConnectionClass = pkg.TikTokLiveConnection || pkg.WebcastPushConnection;
 
-const PORT = 3000;
+const PORT = process.env.PORT || 3000;
 const CONFIG_FILE = path.join(__dirname, 'config.json');
 
 let config = {
-  username: 'nova_scrolls',
-  apiKey: 'euler_h373aXoDCVkDQmvrs8sTS6kvhyYwJL7adw68CXMax1G',
+  username: process.env.TIKTOK_USERNAME || 'nova_scrolls',
+  apiKey: process.env.EULER_API_KEY || 'euler_h373aXoDCVkDQmvrs8sTS6kvhyYwJL7adw68CXMax1G',
   paused: false
 };
 
@@ -74,14 +74,14 @@ const HTML_GAME = `<!DOCTYPE html>
   .ctrl-btn { background: #263a28; color: #fff; border: 1px solid #4caf50; padding: 6px 9px; border-radius: 6px; font-size: 12px; font-weight: bold; cursor: pointer; }
   .ctrl-btn.red { background: #4a1c1c; border-color: #e53935; }
   .ctrl-btn.blue { background: #162c4a; border-color: #42a5f5; }
-  .modal { position: fixed; inset: 0; background: rgba(0,0,0,0.82); display: none; align-items: center; justify-content: center; z-index: 100; padding: 16px; }
+  .modal { position: fixed; inset: 0; background: rgba(0,0,0,0.82); display: none; align-items: center; justify-content: center; z-index: 100; padding: 16px; overflow-y: auto; }
   .modal.open { display: flex; }
-  .modal-box { background: #182218; border: 2px solid #d4af37; border-radius: 14px; width: 100%; max-width: 420px; padding: 16px; display: flex; flex-direction: column; gap: 10px; }
+  .modal-box { background: #182218; border: 2px solid #d4af37; border-radius: 14px; width: 100%; max-width: 420px; padding: 16px; display: flex; flex-direction: column; gap: 10px; margin: auto; }
   .modal-box h3 { color: #ffd700; text-align: center; font-size: 18px; }
   .modal-box label { font-size: 12px; color: #b0bec5; margin-bottom: -6px; }
   .modal-box input { background: #0d140d; border: 1px solid #455a64; color: #fff; padding: 10px; border-radius: 8px; font-size: 14px; direction: ltr; }
-  .modal-actions { display: flex; gap: 8px; margin-top: 6px; }
-  .modal-actions button { flex: 1; padding: 10px; font-size: 13px; }
+  .modal-actions { display: flex; gap: 8px; margin-top: 6px; flex-wrap: wrap; }
+  .modal-actions button { flex: 1; padding: 10px; font-size: 12px; min-width: 110px; }
 </style>
 </head>
 <body>
@@ -293,7 +293,7 @@ function shutdownApp() {
   setTimeout(() => window.close(), 600);
 }
 
-const WS_URL = 'ws://' + location.host;
+const WS_URL = (location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host;
 let ws = null;
 function connectWebSocket() {
   ws = new WebSocket(WS_URL);
@@ -315,6 +315,11 @@ connectWebSocket();
 </html>`;
 
 const server = http.createServer((req, res) => {
+  if (req.url === '/api/health' || req.url === '/ping') {
+    res.writeHead(200, { 'Content-Type': 'text/plain' });
+    res.end('ok');
+    return;
+  }
   if (req.url === '/api/config' && req.method === 'GET') {
     res.writeHead(200, { 'Content-Type': 'application/json' });
     res.end(JSON.stringify({ username: config.username, apiKey: config.apiKey, connected: isConnected, paused: config.paused }));
@@ -388,6 +393,7 @@ function connectToTikTok() {
     }).catch(err => {
       isConnected = false;
       console.error('❌ فشل الاتصال ببث @' + config.username + ':', err.message || err);
+      setTimeout(() => { if (!isConnected) connectToTikTok(); }, 15000);
     });
     connection.on('chat', data => {
       const user = data.user?.uniqueId || data.uniqueId || 'user';
@@ -407,7 +413,11 @@ function connectToTikTok() {
       const count = data.likeCount || data.like_count || 1;
       broadcast({ type: 'like', user, count });
     });
-    connection.on('disconnected', () => { isConnected = false; console.log('⚠️ انقطع الاتصال ببث تيك توك'); });
+    connection.on('disconnected', () => {
+      isConnected = false;
+      console.log('⚠️ انقطع الاتصال ببث تيك توك، إعادة المحاولة بعد 10 ثواني...');
+      setTimeout(() => { if (!isConnected) connectToTikTok(); }, 10000);
+    });
     connection.on('error', err => console.error('⚠️ خطأ تيك توك:', err.message || err));
   } catch (err) {
     isConnected = false;
@@ -415,7 +425,10 @@ function connectToTikTok() {
   }
 }
 
+process.on('uncaughtException', err => console.error('⚠️ خطأ عام:', err.message));
+process.on('unhandledRejection', err => console.error('⚠️ خطأ وعد:', err));
+
 server.listen(PORT, '0.0.0.0', () => {
-  console.log('✅ التطبيق شغال! افتح المتصفح على: http://localhost:' + PORT);
+  console.log('✅ التطبيق شغال على البورت ' + PORT);
   connectToTikTok();
 });
