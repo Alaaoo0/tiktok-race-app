@@ -1,0 +1,16 @@
+{
+  "name": "tiktok-race-app",
+  "version": "1.0.0",
+  "description": "TikTok Live Interactive Horse Race",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "dependencies": {
+    "tiktok-live-connector": "latest",
+    "ws": "latest"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}
