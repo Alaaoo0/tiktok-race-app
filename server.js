@@ -24,6 +24,10 @@ function saveConfig() {
 let connection = null;
 let isConnected = false;
 
+// ذاكرة آخر دولة كتبها كل مشاهد (صالحة لمدة 15 دقيقة)
+const userCountryMemory = new Map();
+const MEMORY_MS = 15 * 60 * 1000;
+
 const HTML_GAME = `<!DOCTYPE html>
 <html lang="ar" dir="rtl">
 <head>
@@ -132,7 +136,7 @@ const HTML_GAME = `<!DOCTYPE html>
 </div>
 
 <script>
-// علم سوريا الجديد (أخضر - أبيض - أسود مع 3 نجوم حمراء)
+// علم سوريا الجديد
 const SYRIA_NEW_FLAG = '<svg viewBox="0 0 60 40" width="26" height="17" style="display:inline-block;vertical-align:middle;border-radius:2px;border:1px solid rgba(255,255,255,0.45);box-shadow:0 0 4px #000"><rect width="60" height="13.34" y="0" fill="#007A3D"/><rect width="60" height="13.34" y="13.33" fill="#FFFFFF"/><rect width="60" height="13.33" y="26.67" fill="#000000"/><g fill="#CE1126"><polygon points="0,-3.3 0.78,-1.02 3.14,-1.02 1.25,0.38 1.93,2.67 0,1.32 -1.93,2.67 -1.25,0.38 -3.14,-1.02 -0.78,-1.02" transform="translate(17,20)"/><polygon points="0,-3.3 0.78,-1.02 3.14,-1.02 1.25,0.38 1.93,2.67 0,1.32 -1.93,2.67 -1.25,0.38 -3.14,-1.02 -0.78,-1.02" transform="translate(30,20)"/><polygon points="0,-3.3 0.78,-1.02 3.14,-1.02 1.25,0.38 1.93,2.67 0,1.32 -1.93,2.67 -1.25,0.38 -3.14,-1.02 -0.78,-1.02" transform="translate(43,20)"/></g></svg>';
 
 const countries = [
@@ -175,23 +179,26 @@ function initRace() {
   updateLeaderboard();
 }
 
-function boostHorse(idx, amount, sourceText, showMult) {
+function boostHorse(idx, amount, sourceText, showMult, customMult) {
   if (raceFinished || isPaused) return;
   const c = countries[idx]; c.progress = Math.min(MAX_PROGRESS, c.progress + amount);
   const horseEl = document.getElementById('horse-' + idx); const laneEl = document.getElementById('lane-' + idx);
   if (horseEl) horseEl.style.left = c.progress + '%';
   if (showMult !== false && laneEl) {
-    const mults = [2,3,5,13,25,50,100,419]; const chosen = mults[Math.floor(Math.random()*mults.length)];
+    let chosen = customMult;
+    if (!chosen) {
+      const mults = [2,3,5,13,25,50,100,419]; chosen = mults[Math.floor(Math.random()*mults.length)];
+    }
     const badge = document.getElementById('mult-' + idx);
     if (badge) {
       badge.style.left = Math.min(72, Math.max(25, c.progress - 8)) + '%';
       badge.innerText = chosen + 'x'; badge.classList.add('show');
-      clearTimeout(badge._timer); badge._timer = setTimeout(() => badge.classList.remove('show'), 1300);
+      clearTimeout(badge._timer); badge._timer = setTimeout(() => badge.classList.remove('show'), 1600);
     }
   }
   if (sourceText && laneEl) {
     const toast = document.createElement('div'); toast.className = 'event-toast'; toast.innerText = sourceText;
-    laneEl.appendChild(toast); setTimeout(() => toast.remove(), 1250);
+    laneEl.appendChild(toast); setTimeout(() => toast.remove(), 1500);
   }
   updateLeaderboard();
   if (c.progress >= MAX_PROGRESS) triggerWinner(idx);
@@ -220,35 +227,38 @@ function resetRace() {
   updateLeaderboard();
 }
 
-function findCountryIndex(text) {
-  if (!text) return -1; const clean = text.toString().toLowerCase().trim();
-  for (let i = 0; i < countries.length; i++) {
-    const c = countries[i];
-    if (c.flags.some(f => clean.includes(f))) return i;
-    if (c.aliases.some(a => clean.includes(a.toLowerCase()))) return i;
-    if (clean.includes(c.nameEn.toLowerCase())) return i;
-  }
-  return -1;
-}
-
 function handleTikTokEvent(data) {
   if (raceFinished || isPaused) return;
+
   if (data.type === 'chat') {
-    const msg = data.message || ''; const idx = findCountryIndex(msg);
-    if (idx !== -1) boostHorse(idx, 4, '💬 ' + data.user + ': ' + msg, true);
-    else boostHorse(Math.floor(Math.random()*countries.length), 1, '💬 ' + data.user, false);
+    const msg = data.message || '';
+    const idx = data.countryIdx;
+    if (idx !== undefined && idx >= 0 && idx < countries.length) {
+      boostHorse(idx, 4, '💬 ' + data.user + ': ' + msg, true);
+    } else {
+      boostHorse(Math.floor(Math.random()*countries.length), 1, '💬 ' + data.user, false);
+    }
   }
+
   if (data.type === 'gift') {
-    const count = Math.max(1, data.count || 1); const idx = findCountryIndex(data.gift || '');
-    const targetIdx = idx !== -1 ? idx : Math.floor(Math.random()*countries.length);
-    boostHorse(targetIdx, Math.min(18, count * 5), '🎁 ' + data.user + ' أرسل ' + data.gift + ' x' + count, true);
+    const targetIdx = (data.countryIdx >= 0) ? data.countryIdx : Math.floor(Math.random()*countries.length);
+    const boost = data.boost || 5;
+    const mult = data.mult || 2;
+    const coins = data.coins || 1;
+    const giftLabel = data.gift + ' (' + coins + ' 🪙) x' + (data.count || 1);
+    boostHorse(targetIdx, boost, '🎁 ' + data.user + ': ' + giftLabel, true, mult);
   }
+
   if (data.type === 'like') {
     boostHorse(Math.floor(Math.random()*countries.length), 1, '', false);
   }
 }
 
-function simulateGift() { boostHorse(Math.floor(Math.random()*countries.length), 12, '🎁 هدية تجريبية', true); }
+function simulateGift() {
+  // محاكاة هدية بـ 50 كوين تروح لدولة عشوائية
+  const target = Math.floor(Math.random()*countries.length);
+  boostHorse(target, 14, '🎁 هدية تجريبية (50 🪙)', true, 50);
+}
 
 function togglePause() {
   isPaused = !isPaused;
@@ -313,6 +323,48 @@ connectWebSocket();
 </script>
 </body>
 </html>`;
+
+// قائمة الدول على السيرفر لمطابقة التعليقات والهدايا
+const SERVER_COUNTRIES = [
+  { aliases: ["سعودية","السعودية","ksa","saudi","saudi arabia"], flags: ["🇸🇦"] },
+  { aliases: ["امارات","الإمارات","uae","dubai"], flags: ["🇦🇪"] },
+  { aliases: ["باكستان","pakistan","pak"], flags: ["🇵🇰"] },
+  { aliases: ["مصر","egypt","masr"], flags: ["🇪🇬"] },
+  { aliases: ["قطر","qatar"], flags: ["🇶🇦"] },
+  { aliases: ["يمن","اليمن","yemen"], flags: ["🇾🇪"] },
+  { aliases: ["عراق","العراق","iraq"], flags: ["🇮🇶"] },
+  { aliases: ["فلسطين","palestine"], flags: ["🇵🇸"] },
+  { aliases: ["سوريا","سورية","syria"], flags: ["🇸🇾"] },
+  { aliases: ["كويت","الكويت","kuwait"], flags: ["🇰🇼"] },
+  { aliases: ["اردن","الأردن","jordan"], flags: ["🇯🇴"] },
+  { aliases: ["تركيا","turkey","turkiye"], flags: ["🇹🇷"] }
+];
+
+function findServerCountryIndex(text) {
+  if (!text) return -1;
+  const clean = text.toString().toLowerCase().trim();
+  for (let i = 0; i < SERVER_COUNTRIES.length; i++) {
+    const c = SERVER_COUNTRIES[i];
+    if (c.flags.some(f => clean.includes(f))) return i;
+    if (c.aliases.some(a => clean.includes(a.toLowerCase()))) return i;
+  }
+  return -1;
+}
+
+// تحويل قيمة الهدية (Coins) إلى قوة حركة ومضاعف
+function calculateGiftPower(totalCoins) {
+  let boost, mult;
+  if (totalCoins <= 1) { boost = 3; mult = 2; }
+  else if (totalCoins <= 5) { boost = 6; mult = 5; }
+  else if (totalCoins <= 10) { boost = 8; mult = 10; }
+  else if (totalCoins <= 25) { boost = 11; mult = 13; }
+  else if (totalCoins <= 50) { boost = 14; mult = 25; }
+  else if (totalCoins <= 100) { boost = 18; mult = 50; }
+  else if (totalCoins <= 500) { boost = 22; mult = 100; }
+  else if (totalCoins <= 1000) { boost = 26; mult = 419; }
+  else { boost = 30; mult = 419; }
+  return { boost, mult };
+}
 
 const server = http.createServer((req, res) => {
   if (req.url === '/api/health' || req.url === '/ping') {
@@ -395,24 +447,61 @@ function connectToTikTok() {
       console.error('❌ فشل الاتصال ببث @' + config.username + ':', err.message || err);
       setTimeout(() => { if (!isConnected) connectToTikTok(); }, 15000);
     });
+
+    // التعليقات
     connection.on('chat', data => {
       const user = data.user?.uniqueId || data.uniqueId || 'user';
       const msg = data.comment || data.content || '';
-      console.log('💬 ' + user + ': ' + msg);
-      broadcast({ type: 'chat', user, message: msg });
+      const countryIdx = findServerCountryIndex(msg);
+
+      if (countryIdx !== -1) {
+        userCountryMemory.set(user, { idx: countryIdx, time: Date.now() });
+        console.log('💬 ' + user + ' اختار ' + SERVER_COUNTRIES[countryIdx].aliases[0] + ' -> +4');
+        broadcast({ type: 'chat', user, message: msg, countryIdx });
+      } else {
+        console.log('💬 ' + user + ': ' + msg);
+        broadcast({ type: 'chat', user, message: msg, countryIdx: -1 });
+      }
     });
+
+    // الهدايا حسب القيمة (Coins)
     connection.on('gift', data => {
       const user = data.user?.uniqueId || data.uniqueId || 'user';
       const giftName = data.giftName || data.gift?.name || 'Gift';
       const count = data.repeatCount || data.repeat_count || 1;
-      console.log('🎁 ' + user + ' أرسل ' + giftName + ' x' + count);
-      broadcast({ type: 'gift', user, gift: giftName, count });
+      const singleCoins = data.diamondCount || data.gift?.diamond_count || 1;
+      const totalCoins = Math.max(1, singleCoins * count);
+      const { boost, mult } = calculateGiftPower(totalCoins);
+
+      // تحديد الدولة: من ذاكرة المشاهد أولاً، بعدها لو اسم الهدية فيه اسم دولة، بعدها عشوائي (-1)
+      let countryIdx = -1;
+      const mem = userCountryMemory.get(user);
+      if (mem && (Date.now() - mem.time) < MEMORY_MS) {
+        countryIdx = mem.idx;
+      } else {
+        countryIdx = findServerCountryIndex(giftName);
+      }
+
+      console.log('🎁 ' + user + ' أرسل ' + giftName + ' x' + count + ' (' + totalCoins + ' coins) -> boost +' + boost + ' mult ' + mult + 'x -> country ' + countryIdx);
+      broadcast({
+        type: 'gift',
+        user,
+        gift: giftName,
+        count,
+        coins: totalCoins,
+        boost,
+        mult,
+        countryIdx
+      });
     });
+
+    // اللايكات
     connection.on('like', data => {
       const user = data.user?.uniqueId || data.uniqueId || 'user';
       const count = data.likeCount || data.like_count || 1;
       broadcast({ type: 'like', user, count });
     });
+
     connection.on('disconnected', () => {
       isConnected = false;
       console.log('⚠️ انقطع الاتصال ببث تيك توك، إعادة المحاولة بعد 10 ثواني...');
