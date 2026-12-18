@@ -28,6 +28,9 @@ let isConnected = false;
 const userCountryMemory = new Map();
 const MEMORY_MS = 15 * 60 * 1000;
 
+// ✅ عداد لايكات لكل مستخدم (كل 100 لايك = 1 نقطة)
+const userLikeAccum = new Map();
+
 const HTML_GAME = `<!DOCTYPE html>
 <html lang="ar" dir="rtl">
 <head>
@@ -98,7 +101,7 @@ const HTML_GAME = `<!DOCTYPE html>
   <div class="top-card bronze"><div class="medal-flag"><span>🥉</span><span id="top3-flag">🇵🇰</span></div><div class="score" id="top3-score">22</div></div>
 </div>
 
-<div class="hint-bar">📝 اكتب رقم بلدك (1-12) أو اسمه في التعليقات لتفعيل الهدايا</div>
+<div class="hint-bar">📝 اكتب رقم بلدك (1-12) أو اسمه في التعليقات لتفعيل الهدايا واللايكات</div>
 
 <div class="track-container" id="track">
   <div class="finish-line"></div>
@@ -228,11 +231,10 @@ function resetRace() {
   updateLeaderboard();
 }
 
-// ⚠️ التعديل الأساسي: التعليقات لا تحرّك الحصان نهائياً
 function handleTikTokEvent(data) {
   if (raceFinished || isPaused) return;
 
-  // تسجيل البلد فقط — عرض توست بدون تحريك
+  // ✅ تسجيل البلد فقط — عرض توست بدون تحريك
   if (data.type === 'register') {
     const idx = data.countryIdx;
     if (idx >= 0 && idx < countries.length) {
@@ -249,7 +251,7 @@ function handleTikTokEvent(data) {
     return;
   }
 
-  // الهدية تروح فقط للبلد المسجّل — لا يوجد fallback عشوائي
+  // ✅ الهدية تروح فقط للبلد المسجّل — لا يوجد fallback عشوائي
   if (data.type === 'gift') {
     const idx = data.countryIdx;
     if (idx >= 0 && idx < countries.length) {
@@ -259,9 +261,14 @@ function handleTikTokEvent(data) {
     return;
   }
 
-  // اللايكات كما هي (تعزيز عشوائي صغير)
+  // ✅ اللايكات: تروح للبلد المسجّل فقط + كل 100 لايك = 1 نقطة (يُحسب على السيرفر)
   if (data.type === 'like') {
-    boostHorse(Math.floor(Math.random()*countries.length), 1, '', false);
+    const idx = data.countryIdx;
+    const pts = data.points || 0;
+    if (idx >= 0 && idx < countries.length && pts > 0) {
+      boostHorse(idx, pts, '❤️ ' + data.user + ' (' + data.count + ' لايك)', false);
+    }
+    return;
   }
 }
 
@@ -322,16 +329,13 @@ function connectWebSocket() {
   ws.onmessage = (event) => { try { handleTikTokEvent(JSON.parse(event.data)); } catch (e) {} };
 }
 
-// الحركة العشوائية الدورية ملغاة (كانت تحرك الحصان بدون هدايا)
-// setInterval كان موجود سابقاً — تم حذفه حتى لا يتحرك الحصان بدون هدايا
-
 initRace();
 connectWebSocket();
 </script>
 </body>
 </html>`;
 
-// ⚠️ البلدان على السيرفر مع أرقام (1-12) — الترتيب يطابق frontend countries
+// ✅ البلدان على السيرفر مع أرقام (1-12) — الترتيب يطابق frontend countries
 const SERVER_COUNTRIES = [
   { id: 1,  aliases: ["سعودية","السعودية","ksa","saudi","saudi arabia"], flags: ["🇸🇦"] },
   { id: 2,  aliases: ["امارات","الإمارات","uae","dubai"], flags: ["🇦🇪"] },
@@ -378,17 +382,15 @@ function findServerCountryIndex(text) {
   return -1;
 }
 
-// ⚠️ حساب نقاط الهدية:
-// الوردة = 1 نقطة لكل وردة (totalCoins يساوي عدد الورود لأن سعرها 1 coin)
+// ✅ حساب نقاط الهدية:
+// الوردة = 1 نقطة لكل وردة
 // باقي الهدايا = حسب سعرها (coins)
 function calculateGiftPower(giftName, giftId, totalCoins) {
   const isRose = (giftName || '').toLowerCase().includes('rose') || giftId === 5655;
   if (isRose) {
-    // الوردة = 1 نقطة لكل واحدة
     const count = Math.max(1, totalCoins);
     return { boost: count, mult: count };
   }
-  // باقي الهدايا = نقاط مساوية لسعرها
   const pts = Math.max(1, totalCoins);
   return { boost: pts, mult: pts };
 }
@@ -475,7 +477,7 @@ function connectToTikTok() {
       setTimeout(() => { if (!isConnected) connectToTikTok(); }, 15000);
     });
 
-    // ⚠️ التعليقات: تسجيل البلد فقط — لا تحريك للحصان
+    // ✅ التعليقات: تسجيل البلد فقط — لا تحريك للحصان
     connection.on('chat', data => {
       const user = data.user?.uniqueId || data.uniqueId || 'user';
       const msg = data.comment || data.content || '';
@@ -483,13 +485,14 @@ function connectToTikTok() {
 
       if (countryIdx !== -1) {
         userCountryMemory.set(user, { idx: countryIdx, time: Date.now() });
+        userLikeAccum.delete(user); // ✅ تصفير عداد اللايكات عند التسجيل
         console.log('💬 ' + user + ' سجّل في ' + SERVER_COUNTRIES[countryIdx].aliases[0] + ' (بدون تحريك)');
         broadcast({ type: 'register', user, countryIdx });
       }
       // ملاحظة: التعليقات العادية لا تُبثّ ولا تحرّك أي حصان
     });
 
-    // ⚠️ الهدايا: تعمل فقط للمستخدم المسجَّل، والنقاط حسب السعر (الوردة=1)
+    // ✅ الهدايا: تعمل فقط للمستخدم المسجَّل، والنقاط حسب السعر (الوردة=1)
     connection.on('gift', data => {
       const user = data.user?.uniqueId || data.uniqueId || 'user';
       const mem = userCountryMemory.get(user);
@@ -524,11 +527,25 @@ function connectToTikTok() {
       });
     });
 
-    // اللايكات (كما هي)
+    // ✅ اللايكات: لازم بلد مسجّل + كل 100 لايك = 1 نقطة
     connection.on('like', data => {
       const user = data.user?.uniqueId || data.uniqueId || 'user';
       const count = data.likeCount || data.like_count || 1;
-      broadcast({ type: 'like', user, count });
+
+      // لازم يكون المستخدم مسجّل بلد
+      const mem = userCountryMemory.get(user);
+      if (!mem || (Date.now() - mem.time) >= MEMORY_MS) return;
+
+      // تجميع اللايكات — كل 100 لايك = 1 نقطة
+      const acc = (userLikeAccum.get(user) || 0) + count;
+      const points = Math.floor(acc / 100);
+      const remainder = acc % 100;
+      userLikeAccum.set(user, remainder);
+
+      if (points >= 1) {
+        console.log('❤️ ' + user + ' أرسل ' + count + ' لايك → +' + points + ' نقطة لـ ' + SERVER_COUNTRIES[mem.idx].aliases[0]);
+        broadcast({ type: 'like', user, count, points, countryIdx: mem.idx });
+      }
     });
 
     connection.on('disconnected', () => {
